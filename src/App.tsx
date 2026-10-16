@@ -1,5 +1,5 @@
 import { useEffect, useState, useMemo } from 'react';
-import { Package, TrendingUp, Calendar, AlertTriangle, Filter, RefreshCw, Box, Bot, X, ChevronLeft, ChevronRight, ArrowUpDown } from 'lucide-react';
+import { Package, TrendingUp, Calendar, AlertTriangle, Filter, RefreshCw, Box, Bot, X, ChevronLeft, ChevronRight, ArrowUpDown, Search } from 'lucide-react';
 import { OdooAPI } from './api/OdooAPI';
 import './App.css';
 
@@ -7,10 +7,15 @@ import './App.css';
 interface ProcessedProduct {
   id: number;
   name: string;
+  sku: string;
   category: string;
   brand: string;
   supplier: string;
   stock: number;
+  cost: number;
+  avgSalePrice: number;
+  marginPercent: number;
+  isTheoreticalMargin: boolean;
   salesInPeriod: number;
   salesVelocityPerDay: number;
   daysOfInventory: number | typeof Infinity;
@@ -31,6 +36,7 @@ function App() {
   const [periodDays, setPeriodDays] = useState(90);
 
   // Filter state
+  const [searchTerm, setSearchTerm] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('');
   const [selectedBrand, setSelectedBrand] = useState('');
   const [selectedSupplier, setSelectedSupplier] = useState('');
@@ -48,7 +54,7 @@ function App() {
   // Reset pagination on filter change
   useEffect(() => {
     setCurrentPage(1);
-  }, [selectedCategory, selectedBrand, selectedSupplier, selectedStatus, periodDays]);
+  }, [searchTerm, selectedCategory, selectedBrand, selectedSupplier, selectedStatus, periodDays]);
 
   useEffect(() => {
     fetchData();
@@ -99,11 +105,15 @@ function App() {
       }
     });
 
-    // Sum sales by product_id
+    // Sum sales and revenue by product_id
     const salesMap: Record<number, number> = {};
+    const revenueMap: Record<number, number> = {};
     invoiceLines.forEach((line) => {
-      const prodId = line.product_id[0];
-      salesMap[prodId] = (salesMap[prodId] || 0) + line.quantity;
+      if (line.product_id && Array.isArray(line.product_id)) {
+        const prodId = line.product_id[0];
+        salesMap[prodId] = (salesMap[prodId] || 0) + (Number(line.quantity) || 0);
+        revenueMap[prodId] = (revenueMap[prodId] || 0) + (Number(line.price_subtotal) || 0);
+      }
     });
 
     return products.map((p): ProcessedProduct => {
@@ -114,11 +124,40 @@ function App() {
       }
 
       const salesInPeriod = salesMap[p.id] || 0;
+      const revenueInPeriod = revenueMap[p.id] || 0;
       const salesVelocityPerDay = salesInPeriod / periodDays;
       
       let daysOfInventory = Infinity;
       if (salesVelocityPerDay > 0) {
         daysOfInventory = Math.round(p.qty_available / salesVelocityPerDay);
+      }
+
+      // Cost and Selling Price calculation
+      const cost = Number(p.standard_price) || 0;
+      const listPrice = Number(p.list_price) || 0;
+      let avgSalePrice = 0;
+      let marginPercent = 0;
+      let isTheoreticalMargin = false;
+
+      if (salesInPeriod > 0) {
+        // Ventas reales en el período: promedio ponderado
+        avgSalePrice = revenueInPeriod / salesInPeriod;
+        // Margen sobre Ventas: ((Precio Promedio - Costo) / Precio Promedio) * 100
+        if (avgSalePrice > 0) {
+          marginPercent = ((avgSalePrice - cost) / avgSalePrice) * 100;
+        } else {
+          marginPercent = 0;
+        }
+        isTheoreticalMargin = false;
+      } else {
+        // Sin ventas consumadas en el período: cálculo teórico con Precio de Lista/Catálogo vs Costo
+        avgSalePrice = listPrice;
+        if (listPrice > 0) {
+          marginPercent = ((listPrice - cost) / listPrice) * 100;
+        } else {
+          marginPercent = 0;
+        }
+        isTheoreticalMargin = true;
       }
 
       let statusColor = 'var(--success-color)';
@@ -141,10 +180,15 @@ function App() {
       return {
         id: p.id,
         name: p.display_name,
+        sku: p.default_code || '',
         category: p.categ_id ? p.categ_id[1] : 'Sin Categoría',
         brand: p.brand_id ? p.brand_id[1] : 'Genérico',
         supplier: supplierName,
         stock: p.qty_available || 0,
+        cost,
+        avgSalePrice,
+        marginPercent,
+        isTheoreticalMargin,
         salesInPeriod,
         salesVelocityPerDay,
         daysOfInventory,
@@ -156,12 +200,17 @@ function App() {
 
   // --- Filtering & Sorting --- //
   const filteredAndSortedData = useMemo(() => {
+    const term = searchTerm.trim().toLowerCase();
+
     let result = processedData.filter(p => {
+      const matchSearch = !term ||
+        p.name.toLowerCase().includes(term) ||
+        (p.sku && p.sku.toLowerCase().includes(term));
       const matchCat = selectedCategory ? p.category === selectedCategory : true;
       const matchBrand = selectedBrand ? p.brand === selectedBrand : true;
       const matchSupp = selectedSupplier ? p.supplier === selectedSupplier : true;
       const matchStatus = selectedStatus ? p.statusText === selectedStatus : true;
-      return matchCat && matchBrand && matchSupp && matchStatus;
+      return matchSearch && matchCat && matchBrand && matchSupp && matchStatus;
     });
 
     if (sortConfig !== null) {
@@ -172,10 +221,16 @@ function App() {
         if (aValue === Infinity && bValue !== Infinity) return sortConfig.direction === 'asc' ? 1 : -1;
         if (bValue === Infinity && aValue !== Infinity) return sortConfig.direction === 'asc' ? -1 : 1;
         
-        if (aValue < bValue) {
+        if (typeof aValue === 'number' && typeof bValue === 'number') {
+          return sortConfig.direction === 'asc' ? aValue - bValue : bValue - aValue;
+        }
+
+        const strA = String(aValue || '').toLowerCase();
+        const strB = String(bValue || '').toLowerCase();
+        if (strA < strB) {
           return sortConfig.direction === 'asc' ? -1 : 1;
         }
-        if (aValue > bValue) {
+        if (strA > strB) {
           return sortConfig.direction === 'asc' ? 1 : -1;
         }
         return 0;
@@ -183,7 +238,7 @@ function App() {
     }
 
     return result;
-  }, [processedData, selectedCategory, selectedBrand, selectedSupplier, selectedStatus, sortConfig]);
+  }, [processedData, searchTerm, selectedCategory, selectedBrand, selectedSupplier, selectedStatus, sortConfig]);
 
   // --- Pagination --- //
   const totalPages = Math.ceil(filteredAndSortedData.length / itemsPerPage);
@@ -228,16 +283,35 @@ function App() {
     if (filteredAndSortedData.length === 0) return;
     
     // Headers
-    const headers = ['Producto', 'Marca', 'Categoría', 'Proveedor', `Ventas (${periodDays}d)`, 'Stock Actual', 'Días de Inv.', 'Estado'];
+    const headers = [
+      'SKU',
+      'Producto',
+      'Marca',
+      'Categoría',
+      'Proveedor',
+      `Ventas (${periodDays}d)`,
+      'Stock Actual',
+      'Costo ($)',
+      'Precio Prom. Venta ($)',
+      'Utilidad (%)',
+      'Tipo Utilidad',
+      'Días de Inv.',
+      'Estado'
+    ];
     
     // Rows
     const rows = filteredAndSortedData.map(p => [
+      `"${p.sku.replace(/"/g, '""')}"`,
       `"${p.name.replace(/"/g, '""')}"`,
       `"${p.brand}"`,
       `"${p.category}"`,
       `"${p.supplier}"`,
       p.salesInPeriod,
       p.stock,
+      p.cost.toFixed(2),
+      p.avgSalePrice.toFixed(2),
+      `${p.marginPercent.toFixed(1)}%`,
+      p.isTheoreticalMargin ? 'Teórica (Catálogo vs Costo)' : 'Real (Facturación)',
       p.daysOfInventory === Infinity ? 'Infinito' : p.daysOfInventory,
       `"${p.statusText}"`
     ]);
@@ -339,11 +413,34 @@ function App() {
             </div>
 
             {/* Filters */}
-            <div className="filters-bar" style={{ display: 'flex', gap: '15px', marginBottom: '20px', background: 'var(--surface-color)', padding: '15px', borderRadius: '12px', flexWrap: 'wrap', alignItems: 'center' }}>
+            <div className="filters-bar" style={{ display: 'flex', gap: '15px', marginBottom: '20px', background: 'var(--panel-bg)', padding: '15px', borderRadius: '12px', flexWrap: 'wrap', alignItems: 'center' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                 <Filter size={18} />
                 <strong>Filtros:</strong>
               </div>
+
+              {/* Buscador de productos por Nombre o SKU */}
+              <div className="search-input-wrapper">
+                <Search size={16} className="search-icon" />
+                <input
+                  type="text"
+                  placeholder="Buscar por nombre o SKU..."
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  className="modern-search-input"
+                />
+                {searchTerm && (
+                  <button 
+                    type="button" 
+                    onClick={() => setSearchTerm('')} 
+                    className="clear-search-btn"
+                    title="Limpiar búsqueda"
+                  >
+                    <X size={14} />
+                  </button>
+                )}
+              </div>
+
               <select className="modern-select" value={selectedStatus} onChange={(e) => setSelectedStatus(e.target.value)}>
                 <option value="">Todos los Estados</option>
                 {statuses.map(s => <option key={s} value={s}>{s}</option>)}
@@ -370,7 +467,7 @@ function App() {
               
               <button 
                 onClick={exportToCSV}
-                style={{ background: 'var(--primary-color)', color: 'white', border: 'none', padding: '8px 16px', borderRadius: '8px', cursor: 'pointer', fontWeight: 600 }}
+                style={{ background: 'var(--primary)', color: 'white', border: 'none', padding: '8px 16px', borderRadius: '8px', cursor: 'pointer', fontWeight: 600 }}
               >
                 📥 Exportar CSV
               </button>
@@ -378,19 +475,41 @@ function App() {
 
             {/* Data Table */}
             <div className="data-panel">
-              <h2 style={{ marginBottom: '10px' }}>Análisis Detallado por Producto ({filteredAndSortedData.length} resultados)</h2>
+              <h2 style={{ marginBottom: '10px' }}>
+                Análisis Detallado por Producto ({filteredAndSortedData.length} resultados)
+                {searchTerm && <span style={{ fontSize: '0.85em', fontWeight: 400, color: 'var(--text-muted)', marginLeft: '8px' }}>filtrando por "{searchTerm}"</span>}
+              </h2>
               <div className="table-responsive">
                 <table className="modern-table">
                   <thead>
                     <tr>
-                      <th onClick={() => requestSort('name')}>Producto <ArrowUpDown size={12}/></th>
-                      <th onClick={() => requestSort('brand')}>Marca <ArrowUpDown size={12}/></th>
-                      <th onClick={() => requestSort('category')}>Categoría <ArrowUpDown size={12}/></th>
-                      <th onClick={() => requestSort('supplier')}>Proveedor <ArrowUpDown size={12}/></th>
-                      <th onClick={() => requestSort('salesInPeriod')}>Ventas ({periodDays}d) <ArrowUpDown size={12}/></th>
-                      <th onClick={() => requestSort('stock')}>Stock <ArrowUpDown size={12}/></th>
-                      <th onClick={() => requestSort('daysOfInventory')}>Días Inv. <ArrowUpDown size={12}/></th>
-                      <th onClick={() => requestSort('statusText')}>Estado <ArrowUpDown size={12}/></th>
+                      <th onClick={() => requestSort('name')} className="sortable-th">
+                        Producto <ArrowUpDown size={12} className={sortConfig?.key === 'name' ? 'active-sort' : ''}/>
+                      </th>
+                      <th onClick={() => requestSort('brand')} className="sortable-th">
+                        Marca <ArrowUpDown size={12} className={sortConfig?.key === 'brand' ? 'active-sort' : ''}/>
+                      </th>
+                      <th onClick={() => requestSort('category')} className="sortable-th">
+                        Categoría <ArrowUpDown size={12} className={sortConfig?.key === 'category' ? 'active-sort' : ''}/>
+                      </th>
+                      <th onClick={() => requestSort('supplier')} className="sortable-th">
+                        Proveedor <ArrowUpDown size={12} className={sortConfig?.key === 'supplier' ? 'active-sort' : ''}/>
+                      </th>
+                      <th onClick={() => requestSort('salesInPeriod')} className="sortable-th">
+                        Ventas ({periodDays}d) <ArrowUpDown size={12} className={sortConfig?.key === 'salesInPeriod' ? 'active-sort' : ''}/>
+                      </th>
+                      <th onClick={() => requestSort('stock')} className="sortable-th">
+                        Stock <ArrowUpDown size={12} className={sortConfig?.key === 'stock' ? 'active-sort' : ''}/>
+                      </th>
+                      <th onClick={() => requestSort('marginPercent')} className="sortable-th" title="Utilidad sobre Ventas = ((Precio Promedio - Costo) / Precio Promedio) * 100">
+                        % Utilidad <ArrowUpDown size={12} className={sortConfig?.key === 'marginPercent' ? 'active-sort' : ''}/>
+                      </th>
+                      <th onClick={() => requestSort('daysOfInventory')} className="sortable-th">
+                        Días Inv. <ArrowUpDown size={12} className={sortConfig?.key === 'daysOfInventory' ? 'active-sort' : ''}/>
+                      </th>
+                      <th onClick={() => requestSort('statusText')} className="sortable-th">
+                        Estado <ArrowUpDown size={12} className={sortConfig?.key === 'statusText' ? 'active-sort' : ''}/>
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
@@ -416,12 +535,38 @@ function App() {
 
                         return (
                           <tr key={item.id}>
-                            <td><strong>{item.name}</strong></td>
+                            <td>
+                              {item.sku && <span className="sku-badge" title="SKU / Código Odoo">{item.sku}</span>}
+                              <strong>{item.name}</strong>
+                            </td>
                             <td>{item.brand}</td>
                             <td>{item.category}</td>
                             <td><span style={{ fontSize: '0.85em', color: 'var(--text-secondary)' }}>{item.supplier}</span></td>
                             <td>{item.salesInPeriod}</td>
                             <td style={{ fontWeight: 'bold' }}>{item.stock}</td>
+                            <td>
+                              <div className="margin-cell">
+                                {item.isTheoreticalMargin ? (
+                                  <span 
+                                    className="theoretical-margin-badge" 
+                                    title={`Cálculo teórico basado en Precio de Lista ($${item.avgSalePrice.toFixed(2)}) y Costo ($${item.cost.toFixed(2)}). Sin ventas consumadas en los últimos ${periodDays} días.`}
+                                  >
+                                    {item.marginPercent >= 0 ? `~${item.marginPercent.toFixed(1)}%` : `${item.marginPercent.toFixed(1)}%`}
+                                    <span className="theoretical-tag">Teórica</span>
+                                  </span>
+                                ) : (
+                                  <span 
+                                    className={`margin-real ${item.marginPercent >= 0 ? 'positive' : 'negative'}`}
+                                    title={`Margen Real: P. Venta Promedio: $${item.avgSalePrice.toFixed(2)} | Costo: $${item.cost.toFixed(2)}`}
+                                  >
+                                    {item.marginPercent >= 0 ? `+${item.marginPercent.toFixed(1)}%` : `${item.marginPercent.toFixed(1)}%`}
+                                  </span>
+                                )}
+                                <span className="margin-subtext">
+                                  {item.isTheoreticalMargin ? `Lista: $${item.avgSalePrice.toFixed(2)}` : `Venta: $${item.avgSalePrice.toFixed(2)}`} | Costo: ${item.cost.toFixed(2)}
+                                </span>
+                              </div>
+                            </td>
                             <td style={{ fontWeight: 'bold', color: item.daysOfInventory === Infinity ? 'var(--danger-color)' : 'inherit' }}>
                               {item.daysOfInventory === Infinity ? '∞' : item.daysOfInventory}
                             </td>
@@ -442,7 +587,11 @@ function App() {
                       })
                     ) : (
                       <tr>
-                        <td colSpan={8} className="empty-state">No hay productos que coincidan con los filtros</td>
+                        <td colSpan={9} className="empty-state">
+                          {searchTerm 
+                            ? `No hay productos que coincidan con "${searchTerm}" y los filtros aplicados.` 
+                            : 'No hay productos que coincidan con los filtros'}
+                        </td>
                       </tr>
                     )}
                   </tbody>

@@ -32,6 +32,19 @@ graph TD
 ### OdooAPI (`src/api/OdooAPI.ts`)
 Encapsula la lógica de comunicación con Odoo.
 - `callKw`: Método base que envía peticiones `POST` a `/web/dataset/call_kw` estructuradas en el protocolo JSON-RPC 2.0.
-- `getProviders()`: Lee del modelo `res.partner` filtrando por `supplier_rank > 0`.
-- `getHistoricalSales()`: Lee de `account.move` filtrando facturas de cliente (`out_invoice`) que estén publicadas (`posted`).
-- `getInventoryMetrics()`: Consulta `product.product` para traer las cantidades a mano y el stock virtual (`qty_available`, `virtual_available`).
+- `getProducts()`: Lee del modelo `product.product` (`type = product`, `sale_ok = true`) trayendo campos clave: `id`, `display_name`, `default_code` (SKU), `standard_price` (Costo), `list_price` (PVP Catálogo), `qty_available`, `categ_id`, `brand_id`, `seller_ids`.
+- `getSupplierInfo()`: Mapea proveedores vinculados vía `product.supplierinfo`.
+- `getInvoiceLines(dateFrom, dateTo)`: Consulta líneas de factura de cliente publicadas (`account.move.line`) para calcular unidades vendidas (`quantity`) e ingresos netos (`price_subtotal`).
+
+### 5. Lógica de Filtrado y Búsqueda
+- **Buscador Universal de Productos:** Input dinámico en tiempo real que filtra por coincidencia parcial tanto en el **Nombre del Producto** como en su **SKU / Código Interno** (`default_code`).
+- **Filtros Adicionales:** Estado de inventario, Categoría, Marca y Proveedor.
+
+### 6. Métrica de Utilidad y Rentabilidad (% Utilidad)
+- **Fórmula Base (Margen sobre Ventas - Estándar Odoo):**
+  $$\text{Utilidad \%} = \frac{\text{Precio Promedio de Venta} - \text{Costo}}{\text{Precio Promedio de Venta}} \times 100$$
+- **Ventas Reales en el Período:** Se calcula el precio promedio ponderado a partir de la facturación registrada (`price_subtotal / quantity`). Se muestra en verde (si es positivo) o rojo (si es negativo) con detalle de precio de venta y costo.
+- **Cálculo Teórico (Sin Ventas en el Período):** Para productos sin ventas en el rango de días seleccionado, se calcula la utilidad teórica contra el Precio de Lista/Catálogo (`list_price`). Se diferencia visualmente con un distintivo en color ámbar y etiqueta `Teórica`.
+- **Ordenamiento (Sorting):** La columna `% Utilidad` cuenta con ordenador interactivo ascendente y descendente (`ArrowUpDown`).
+- **Exportación CSV:** Incluye SKU, Nombre, Costo, Precio Venta Promedio, % Utilidad y Tipo de Cálculo.
+

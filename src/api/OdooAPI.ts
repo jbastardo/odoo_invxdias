@@ -58,7 +58,7 @@ export class OdooAPI {
     return this.callKw('product.product', 'search_read', [
       [['type', '=', 'product'], ['sale_ok', '=', true]]
     ], {
-      fields: ['id', 'display_name', 'qty_available', 'categ_id', 'brand_id', 'seller_ids'],
+      fields: ['id', 'display_name', 'default_code', 'standard_price', 'list_price', 'qty_available', 'categ_id', 'brand_id', 'seller_ids'],
       limit: 0
     });
   }
