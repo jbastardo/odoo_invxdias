@@ -1,52 +1,20 @@
 import axios from 'axios';
 
 export class OdooAPI {
-  private url: string;
-  private db = 'binaural-dev-onprotec-16-release-8815487';
-  private uid: number | null = null;
-
-  constructor() {
-    this.url = '/odoo_api';
-  }
-
   async authenticate() {
-    const response = await axios.post(`${this.url}/web/session/authenticate`, {
-      jsonrpc: "2.0",
-      method: "call",
-      params: {
-        db: this.db,
-        login: "juan@onprotec.com",
-        password: "9803"
-      }
-    });
-
-    if (response.data.error) {
-      throw new Error(response.data.error.data?.message || "Error de Autenticación");
-    }
-    
-    this.uid = response.data.result.uid;
+    // La autenticación se gestiona de forma segura en el backend (/api/odoo/call)
   }
 
   async callKw(model: string, method: string, args: any[], kwargs: any = {}) {
-    if (!this.uid) {
-      await this.authenticate();
-    }
-
-    const response = await axios.post(`${this.url}/web/dataset/call_kw`, {
-      jsonrpc: '2.0',
-      method: 'call',
-      params: {
-        model: model,
-        method: method,
-        args: args,
-        kwargs: kwargs,
-      }
-    }, {
-      withCredentials: true
+    const response = await axios.post('/api/odoo/call', {
+      model,
+      method,
+      args,
+      kwargs,
     });
 
     if (response.data.error) {
-      throw new Error(response.data.error.data?.message || response.data.error.message || 'Error en Odoo');
+      throw new Error(response.data.error);
     }
     return response.data.result;
   }
