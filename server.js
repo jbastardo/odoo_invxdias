@@ -9,7 +9,7 @@ const __dirname = path.dirname(__filename);
 const app = express();
 app.set('trust proxy', 1);
 
-const PORT = process.env.PORT || 3006;
+const PORT = 3006;
 const ODOO_URL = (process.env.ODOO_URL || 'https://www.onprotec.shop').replace(/\/+$/, '');
 const ODOO_DB = process.env.ODOO_DB || 'binaural-dev-onprotec-16-release-8815487';
 const ODOO_USERNAME = process.env.ODOO_USERNAME || '';
